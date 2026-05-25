@@ -6,13 +6,11 @@ import {
   Sparkles,
   Copy,
   Check,
-  ChevronDown,
-  ShieldCheck
+  ShieldCheck,
+  Loader2,
+  RefreshCw,
 } from "lucide-react";
-import { SiOpenai, SiAnthropic, SiGoogle } from "react-icons/si";
 import { toast } from "sonner";
-import { Card } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 
@@ -23,7 +21,7 @@ type ChangcheArea = "자율활동" | "동아리활동" | "진로활동";
 type Style = "관찰자형" | "분석적" | "따뜻한 서사형";
 
 const KEYWORD_CATEGORIES = ["학습태도", "사회성", "창의성", "가치관"] as const;
-const KEYWORDS = {
+const KEYWORDS: Record<(typeof KEYWORD_CATEGORIES)[number], string[]> = {
   학습태도: ["자기주도적", "꼼꼼한", "논리적", "창의적", "탐구적", "끈기있는", "분석적", "메모하는 습관", "질문을 잘 하는", "집중력이 높은", "학구열이 강한"],
   사회성: ["배려심 있는", "협동심 강한", "리더십 있는", "경청하는", "갈등을 잘 해결하는", "긍정적인", "공감능력 높은", "의사소통이 원활한", "친화력 있는"],
   창의성: ["발상이 독특한", "새로운 시도를 즐기는", "문제해결력 있는", "융합적 사고", "도전적인", "예술적 감각", "유연한 사고", "통찰력 있는", "호기심 많은"],
@@ -35,103 +33,138 @@ export default function Home() {
   const [selectedGrade, setSelectedGrade] = useState<Grade | null>(null);
   const [targetLength, setTargetLength] = useState<Length | null>(null);
   const [customLength, setCustomLength] = useState("");
-  
+
   const [subjectName, setSubjectName] = useState("");
   const [changcheArea, setChangcheArea] = useState<ChangcheArea | null>(null);
-  
+
   const [studentCase, setStudentCase] = useState("");
   const [careerGoal, setCareerGoal] = useState("");
-  
+
   const [selectedKeywords, setSelectedKeywords] = useState<string[]>([]);
   const [activeKeywordTab, setActiveKeywordTab] = useState<(typeof KEYWORD_CATEGORIES)[number]>("학습태도");
-  
+
   const [writingStyle, setWritingStyle] = useState<Style>("관찰자형");
   const [includeStats, setIncludeStats] = useState(false);
   const [includeCareer, setIncludeCareer] = useState(false);
   const [firstPerson, setFirstPerson] = useState(false);
-  
-  const [generatedPrompt, setGeneratedPrompt] = useState("");
+
+  const [generatedText, setGeneratedText] = useState("");
+  const [isStreaming, setIsStreaming] = useState(false);
   const [isCopied, setIsCopied] = useState(false);
 
   const resultRef = useRef<HTMLDivElement>(null);
+  const abortRef = useRef<AbortController | null>(null);
 
   const handleKeywordToggle = (keyword: string) => {
     setSelectedKeywords((prev) =>
-      prev.includes(keyword)
-        ? prev.filter((k) => k !== keyword)
-        : [...prev, keyword]
+      prev.includes(keyword) ? prev.filter((k) => k !== keyword) : [...prev, keyword]
     );
   };
 
-  const handleGenerate = () => {
+  const handleGenerate = async () => {
     if (!selectedArea || !selectedGrade || !targetLength) {
-      toast.error("필수 항목을 모두 선택해주세요.");
+      toast.error("영역, 학년, 목표 글자 수를 선택해주세요.");
       return;
     }
-
-    if (selectedArea === "교과 세특" && !subjectName) {
-      toast.error("과목명을 입력해주세요.");
+    if (selectedArea === "교과 세특" && !subjectName.trim()) {
+      toast.error("교과목명을 입력해주세요.");
       return;
     }
-
     if (selectedArea === "창의적 체험활동" && !changcheArea) {
       toast.error("창체 세부영역을 선택해주세요.");
       return;
     }
-
     if (!studentCase.trim()) {
       toast.error("학생 사례 및 특이사항을 입력해주세요.");
       return;
     }
 
-    const lenStr = targetLength === "직접 입력" ? customLength : targetLength;
+    if (abortRef.current) abortRef.current.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
 
-    let areaStr = selectedArea;
-    if (selectedArea === "교과 세특") areaStr = `${subjectName} 과목 세특`;
-    if (selectedArea === "창의적 체험활동") areaStr = `창체 ${changcheArea}`;
+    setGeneratedText("");
+    setIsStreaming(true);
 
-    const promptParts = [];
-    promptParts.push(`당신은 대한민국 중고등학교 교사입니다.`);
-    promptParts.push(`다음 정보를 바탕으로 ${selectedGrade} 학생의 [${areaStr}] 항목을 작성해주세요.`);
-    promptParts.push(`\n[목표 글자 수]\n- 약 ${lenStr} 내외`);
-    
-    let styleDesc = "객관적이고 담담한 관찰자 시점으로 기록해주세요.";
-    if (writingStyle === "분석적") styleDesc = "사실에 기반하여 학생의 역량을 분석적으로 서술해주세요.";
-    if (writingStyle === "따뜻한 서사형") styleDesc = "학생의 성장과 변화가 잘 드러나도록 따뜻한 이야기 형식으로 서술해주세요.";
-    promptParts.push(`\n[문체 및 형식]\n- ${styleDesc}`);
-    if (firstPerson) promptParts.push("- 교사 1인칭 관찰 시점('~하는 모습을 보임', '~라고 판단됨' 등)으로 서술해주세요.");
-    
-    if (selectedKeywords.length > 0) {
-      promptParts.push(`\n[핵심 키워드]\n- ${selectedKeywords.join(", ")}`);
-    }
-
-    if (careerGoal) {
-      promptParts.push(`\n[진로 희망]\n- ${careerGoal}`);
-      if (includeCareer) {
-        promptParts.push("- 진로와 연계하여 학생의 활동과 관심사를 자연스럽게 풀어주세요.");
-      }
-    }
-
-    promptParts.push(`\n[학생 주요 사례 및 특이사항]\n${studentCase}`);
-
-    if (includeStats) {
-      promptParts.push(`\n[추가 요청]\n- 활동 빈도나 횟수, 성취도 등 구체적인 수치나 명확한 사례를 포함하여 신뢰성을 높여주세요.`);
-    }
-
-    promptParts.push(`\n※ 반드시 다음 사항을 지켜주세요: 대회 수상 실적, 소논문, 자격증, 외부 기관명, 특정 단체명, 봉사 시간 등 2026년 학교생활기록부 기재요령에서 금지된 항목은 절대 포함하지 마세요.`);
-    promptParts.push(`\n출력은 한국어로 바로 작성된 결과물만 제시해주세요.`);
-
-    setGeneratedPrompt(promptParts.join("\n"));
-    
     setTimeout(() => {
       resultRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-    }, 100);
+    }, 200);
+
+    const lenStr = targetLength === "직접 입력" ? customLength : targetLength;
+
+    try {
+      const res = await fetch("/api/generate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
+        body: JSON.stringify({
+          area: selectedArea,
+          grade: selectedGrade,
+          targetLength: lenStr,
+          subjectName,
+          changcheArea,
+          studentCase,
+          careerGoal,
+          keywords: selectedKeywords,
+          writingStyle,
+          includeStats,
+          includeCareer,
+          firstPerson,
+        }),
+      });
+
+      if (!res.ok || !res.body) {
+        throw new Error("서버 오류가 발생했습니다.");
+      }
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+
+        for (const line of lines) {
+          if (!line.startsWith("data: ")) continue;
+          try {
+            const parsed = JSON.parse(line.slice(6));
+            if (parsed.content) {
+              setGeneratedText((prev) => prev + parsed.content);
+            }
+            if (parsed.done) {
+              setIsStreaming(false);
+            }
+            if (parsed.error) {
+              toast.error(parsed.error);
+              setIsStreaming(false);
+            }
+          } catch {
+            // skip malformed
+          }
+        }
+      }
+    } catch (err: unknown) {
+      if (err instanceof Error && err.name !== "AbortError") {
+        toast.error("생성 중 오류가 발생했습니다. 다시 시도해주세요.");
+      }
+    } finally {
+      setIsStreaming(false);
+    }
+  };
+
+  const handleRegenerate = () => {
+    setGeneratedText("");
+    handleGenerate();
   };
 
   const copyToClipboard = () => {
-    navigator.clipboard.writeText(generatedPrompt);
+    navigator.clipboard.writeText(generatedText);
     setIsCopied(true);
-    toast.success("프롬프트가 클립보드에 복사되었습니다!");
+    toast.success("복사되었습니다!");
     setTimeout(() => setIsCopied(false), 2000);
   };
 
@@ -142,20 +175,20 @@ export default function Home() {
         <h1 className="text-4xl md:text-5xl font-bold text-[#1B2F5E] tracking-tight mb-4">
           세특 도우미
         </h1>
-        <p className="text-lg md:text-xl text-muted-foreground font-medium mb-2">
-          AI 프롬프트 생성기 for 교사
+        <p className="text-lg md:text-xl text-[#1B2F5E]/60 font-medium mb-3">
+          AI 생활기록부 작성 도우미 for 교사
         </p>
-        <p className="text-sm md:text-base text-muted-foreground max-w-xl mx-auto leading-relaxed">
-          선생님의 깊은 고민을 덜어드립니다. 학생의 이야기를 넣고, 가장 적합한 프롬프트를 만들어 AI에게 요청해보세요.
+        <p className="text-sm md:text-base text-[#1A1A1A]/50 max-w-xl mx-auto leading-relaxed">
+          학생 정보를 입력하면 AI가 생활기록부 문장을 직접 작성해드립니다.
         </p>
       </header>
 
       <main className="max-w-3xl mx-auto px-4 sm:px-6 space-y-8">
-        
+
         {/* Step 1: Area Selection */}
-        <section className="bg-white rounded-3xl p-6 sm:p-8 shadow-[var(--shadow-soft)] border border-[#f0eee6]">
+        <section className="bg-white rounded-3xl p-6 sm:p-8 border border-[#f0eee6]" style={{ boxShadow: "0 2px 16px rgba(0,0,0,0.07)" }}>
           <h2 className="text-xl font-bold text-[#1B2F5E] mb-6 flex items-center gap-2">
-            <span className="flex items-center justify-center w-8 h-8 rounded-full bg-[#1B2F5E]/10 text-[#1B2F5E] text-sm">1</span>
+            <span className="flex items-center justify-center w-8 h-8 rounded-full bg-[#1B2F5E]/10 text-[#1B2F5E] text-sm font-bold">1</span>
             작성 영역 선택
           </h2>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -166,6 +199,7 @@ export default function Home() {
             ].map((item) => (
               <button
                 key={item.id}
+                data-testid={`area-card-${item.id}`}
                 onClick={() => setSelectedArea(item.id as Area)}
                 className={`relative flex flex-col items-center justify-center p-6 rounded-2xl transition-all duration-300 border-2 ${
                   selectedArea === item.id
@@ -174,7 +208,7 @@ export default function Home() {
                 }`}
               >
                 <item.icon className={`w-10 h-10 mb-3 ${selectedArea === item.id ? "text-[#1B2F5E]" : "text-gray-400"}`} />
-                <span className={`text-sm font-semibold text-center ${selectedArea === item.id ? "text-[#1B2F5E]" : "text-gray-600"}`}>
+                <span className={`text-sm font-semibold text-center leading-snug ${selectedArea === item.id ? "text-[#1B2F5E]" : "text-gray-600"}`}>
                   {item.label}
                 </span>
               </button>
@@ -188,22 +222,23 @@ export default function Home() {
             <motion.section
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
-              className="bg-white rounded-3xl p-6 sm:p-8 shadow-[var(--shadow-soft)] border border-[#f0eee6]"
+              className="bg-white rounded-3xl p-6 sm:p-8 border border-[#f0eee6]"
+              style={{ boxShadow: "0 2px 16px rgba(0,0,0,0.07)" }}
             >
               <h2 className="text-xl font-bold text-[#1B2F5E] mb-6 flex items-center gap-2">
-                <span className="flex items-center justify-center w-8 h-8 rounded-full bg-[#1B2F5E]/10 text-[#1B2F5E] text-sm">2</span>
+                <span className="flex items-center justify-center w-8 h-8 rounded-full bg-[#1B2F5E]/10 text-[#1B2F5E] text-sm font-bold">2</span>
                 기본 정보 입력
               </h2>
-              
+
               <div className="space-y-8">
-                {/* Grade */}
                 <div>
                   <label className="block text-sm font-semibold text-gray-700 mb-3">학년 선택</label>
                   <div className="flex flex-wrap gap-2">
-                    {["중1", "중2", "중3", "고1", "고2", "고3"].map((grade) => (
+                    {(["중1", "중2", "중3", "고1", "고2", "고3"] as Grade[]).map((grade) => (
                       <button
                         key={grade}
-                        onClick={() => setSelectedGrade(grade as Grade)}
+                        data-testid={`grade-chip-${grade}`}
+                        onClick={() => setSelectedGrade(grade)}
                         className={`px-4 py-2 rounded-full text-sm font-medium transition-colors ${
                           selectedGrade === grade
                             ? "bg-[#1B2F5E] text-white"
@@ -216,7 +251,6 @@ export default function Home() {
                   </div>
                 </div>
 
-                {/* Subject / Changche Area (Conditional) */}
                 {selectedArea === "교과 세특" && (
                   <div>
                     <label className="block text-sm font-semibold text-gray-700 mb-3">교과목명</label>
@@ -225,6 +259,7 @@ export default function Home() {
                       value={subjectName}
                       onChange={(e) => setSubjectName(e.target.value)}
                       placeholder="예: 수학, 영어, 과학..."
+                      data-testid="input-subject"
                       className="w-full sm:w-1/2 px-4 py-3 rounded-xl bg-gray-50 border border-gray-200 focus:outline-none focus:ring-2 focus:ring-[#1B2F5E]/20 focus:border-[#1B2F5E] transition-all"
                     />
                   </div>
@@ -234,10 +269,11 @@ export default function Home() {
                   <div>
                     <label className="block text-sm font-semibold text-gray-700 mb-3">창체 세부영역</label>
                     <div className="flex flex-wrap gap-2">
-                      {["자율활동", "동아리활동", "진로활동"].map((area) => (
+                      {(["자율활동", "동아리활동", "진로활동"] as ChangcheArea[]).map((area) => (
                         <button
                           key={area}
-                          onClick={() => setChangcheArea(area as ChangcheArea)}
+                          data-testid={`changche-chip-${area}`}
+                          onClick={() => setChangcheArea(area)}
                           className={`px-4 py-2 rounded-full text-sm font-medium transition-colors ${
                             changcheArea === area
                               ? "bg-[#1B2F5E] text-white"
@@ -251,14 +287,14 @@ export default function Home() {
                   </div>
                 )}
 
-                {/* Target Length */}
                 <div>
                   <label className="block text-sm font-semibold text-gray-700 mb-3">목표 글자 수</label>
                   <div className="flex flex-wrap gap-2 items-center">
-                    {["150자", "250자", "500자", "700자", "직접 입력"].map((len) => (
+                    {(["150자", "250자", "500자", "700자", "직접 입력"] as Length[]).map((len) => (
                       <button
                         key={len}
-                        onClick={() => setTargetLength(len as Length)}
+                        data-testid={`length-chip-${len}`}
+                        onClick={() => setTargetLength(len)}
                         className={`px-4 py-2 rounded-full text-sm font-medium transition-colors ${
                           targetLength === len
                             ? "bg-[#1B2F5E] text-white"
@@ -274,6 +310,7 @@ export default function Home() {
                         value={customLength}
                         onChange={(e) => setCustomLength(e.target.value)}
                         placeholder="예: 300자"
+                        data-testid="input-custom-length"
                         className="w-32 px-4 py-2 rounded-full bg-gray-50 border border-gray-200 focus:outline-none focus:ring-2 focus:ring-[#1B2F5E]/20 focus:border-[#1B2F5E] text-sm"
                       />
                     )}
@@ -291,34 +328,41 @@ export default function Home() {
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.1 }}
-              className="bg-white rounded-3xl p-6 sm:p-8 shadow-[var(--shadow-soft)] border border-[#f0eee6]"
+              className="bg-white rounded-3xl p-6 sm:p-8 border border-[#f0eee6]"
+              style={{ boxShadow: "0 2px 16px rgba(0,0,0,0.07)" }}
             >
               <h2 className="text-xl font-bold text-[#1B2F5E] mb-6 flex items-center gap-2">
-                <span className="flex items-center justify-center w-8 h-8 rounded-full bg-[#1B2F5E]/10 text-[#1B2F5E] text-sm">3</span>
+                <span className="flex items-center justify-center w-8 h-8 rounded-full bg-[#1B2F5E]/10 text-[#1B2F5E] text-sm font-bold">3</span>
                 학생 정보 입력
               </h2>
 
               <div className="space-y-6">
                 <div>
-                  <label className="block text-sm font-semibold text-gray-700 mb-3">학생 사례 및 특이사항 (핵심 활동 위주)</label>
+                  <label className="block text-sm font-semibold text-gray-700 mb-2">
+                    학생 사례 및 특이사항
+                    <span className="text-[#1B2F5E]/50 font-normal ml-2 text-xs">수업 중 관찰한 내용, 활동 사항 등을 자유롭게 적어주세요</span>
+                  </label>
                   <textarea
                     value={studentCase}
                     onChange={(e) => setStudentCase(e.target.value)}
-                    placeholder="예: 수업 중 다른 학생이 틀렸을 때 조용히 도와주는 모습을 자주 보임. 진로는 의사를 희망하며 생명과학에 특히 관심이 많음..."
-                    className="w-full h-32 px-4 py-3 rounded-2xl bg-gray-50 border border-gray-200 focus:outline-none focus:ring-2 focus:ring-[#1B2F5E]/20 focus:border-[#1B2F5E] resize-none transition-all"
+                    data-testid="textarea-student-case"
+                    placeholder="예: 수업 중 다른 학생이 틀렸을 때 조용히 도와주는 모습을 자주 보임. 수학 시간에 스스로 심화 문제를 찾아 풀고 오는 등 학구적인 태도를 보임. 모둠 활동 시 자연스럽게 리더 역할을 맡아 구성원들의 의견을 조율함..."
+                    className="w-full h-36 px-4 py-3 rounded-2xl bg-gray-50 border border-gray-200 focus:outline-none focus:ring-2 focus:ring-[#1B2F5E]/20 focus:border-[#1B2F5E] resize-none transition-all text-sm leading-relaxed"
                   />
                 </div>
-                
+
                 <div>
-                  <label className="block text-sm font-semibold text-gray-700 mb-3">
-                    진로 희망 <span className="text-gray-400 font-normal ml-1">(선택)</span>
+                  <label className="block text-sm font-semibold text-gray-700 mb-2">
+                    진로 희망
+                    <span className="text-gray-400 font-normal ml-2 text-xs">(선택)</span>
                   </label>
                   <input
                     type="text"
                     value={careerGoal}
                     onChange={(e) => setCareerGoal(e.target.value)}
                     placeholder="예: 의사, 소프트웨어 엔지니어, 미정..."
-                    className="w-full sm:w-1/2 px-4 py-3 rounded-xl bg-gray-50 border border-gray-200 focus:outline-none focus:ring-2 focus:ring-[#1B2F5E]/20 focus:border-[#1B2F5E] transition-all"
+                    data-testid="input-career"
+                    className="w-full sm:w-1/2 px-4 py-3 rounded-xl bg-gray-50 border border-gray-200 focus:outline-none focus:ring-2 focus:ring-[#1B2F5E]/20 focus:border-[#1B2F5E] transition-all text-sm"
                   />
                 </div>
               </div>
@@ -333,18 +377,21 @@ export default function Home() {
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.2 }}
-              className="bg-white rounded-3xl p-6 sm:p-8 shadow-[var(--shadow-soft)] border border-[#f0eee6]"
+              className="bg-white rounded-3xl p-6 sm:p-8 border border-[#f0eee6]"
+              style={{ boxShadow: "0 2px 16px rgba(0,0,0,0.07)" }}
             >
               <h2 className="text-xl font-bold text-[#1B2F5E] mb-6 flex items-center gap-2">
-                <span className="flex items-center justify-center w-8 h-8 rounded-full bg-[#1B2F5E]/10 text-[#1B2F5E] text-sm">4</span>
-                핵심 키워드 선택 <span className="text-sm font-normal text-gray-400 ml-2">복수 선택 가능</span>
+                <span className="flex items-center justify-center w-8 h-8 rounded-full bg-[#1B2F5E]/10 text-[#1B2F5E] text-sm font-bold">4</span>
+                핵심 키워드 선택
+                <span className="text-sm font-normal text-gray-400 ml-1">복수 선택 가능</span>
               </h2>
 
-              <div className="mb-6 overflow-x-auto pb-2 -mx-2 px-2 hide-scrollbar">
-                <div className="flex space-x-2 border-b border-gray-100 min-w-max">
+              <div className="mb-5 overflow-x-auto -mx-2 px-2">
+                <div className="flex space-x-1 border-b border-gray-100 min-w-max">
                   {KEYWORD_CATEGORIES.map((tab) => (
                     <button
                       key={tab}
+                      data-testid={`keyword-tab-${tab}`}
                       onClick={() => setActiveKeywordTab(tab)}
                       className={`px-4 py-3 text-sm font-semibold transition-colors relative ${
                         activeKeywordTab === tab ? "text-[#1B2F5E]" : "text-gray-400 hover:text-gray-600"
@@ -354,7 +401,7 @@ export default function Home() {
                       {activeKeywordTab === tab && (
                         <motion.div
                           layoutId="activeTab"
-                          className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#1B2F5E]"
+                          className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#1B2F5E] rounded-full"
                         />
                       )}
                     </button>
@@ -368,10 +415,11 @@ export default function Home() {
                   return (
                     <button
                       key={kw}
+                      data-testid={`keyword-tag-${kw}`}
                       onClick={() => handleKeywordToggle(kw)}
-                      className={`px-4 py-2.5 rounded-full text-sm font-medium transition-all ${
+                      className={`px-4 py-2.5 rounded-full text-sm font-medium transition-all duration-200 ${
                         isSelected
-                          ? "bg-[#1B2F5E] text-white shadow-md scale-[1.02]"
+                          ? "bg-[#1B2F5E] text-white shadow-md scale-[1.03]"
                           : "bg-gray-50 text-gray-600 border border-gray-200 hover:bg-gray-100 hover:border-gray-300"
                       }`}
                     >
@@ -380,6 +428,11 @@ export default function Home() {
                   );
                 })}
               </div>
+              {selectedKeywords.length > 0 && (
+                <p className="mt-4 text-xs text-[#1B2F5E]/60 font-medium">
+                  선택됨: {selectedKeywords.join(", ")}
+                </p>
+              )}
             </motion.section>
           )}
         </AnimatePresence>
@@ -391,23 +444,24 @@ export default function Home() {
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.3 }}
-              className="bg-white rounded-3xl p-6 sm:p-8 shadow-[var(--shadow-soft)] border border-[#f0eee6]"
+              className="bg-white rounded-3xl p-6 sm:p-8 border border-[#f0eee6]"
+              style={{ boxShadow: "0 2px 16px rgba(0,0,0,0.07)" }}
             >
               <h2 className="text-xl font-bold text-[#1B2F5E] mb-6 flex items-center gap-2">
-                <span className="flex items-center justify-center w-8 h-8 rounded-full bg-[#1B2F5E]/10 text-[#1B2F5E] text-sm">5</span>
+                <span className="flex items-center justify-center w-8 h-8 rounded-full bg-[#1B2F5E]/10 text-[#1B2F5E] text-sm font-bold">5</span>
                 출력 설정
               </h2>
 
               <div className="space-y-8">
-                {/* Writing Style */}
                 <div>
                   <label className="block text-sm font-semibold text-gray-700 mb-3">문체 선택</label>
                   <div className="inline-flex bg-gray-100 rounded-full p-1 w-full sm:w-auto">
                     {(["관찰자형", "분석적", "따뜻한 서사형"] as Style[]).map((style) => (
                       <button
                         key={style}
+                        data-testid={`style-option-${style}`}
                         onClick={() => setWritingStyle(style)}
-                        className={`flex-1 sm:flex-none px-6 py-2 rounded-full text-sm font-medium transition-all ${
+                        className={`flex-1 sm:flex-none px-5 py-2 rounded-full text-sm font-medium transition-all ${
                           writingStyle === style
                             ? "bg-white text-[#1B2F5E] shadow-sm"
                             : "text-gray-500 hover:text-gray-700"
@@ -417,35 +471,29 @@ export default function Home() {
                       </button>
                     ))}
                   </div>
+                  <p className="mt-2 text-xs text-gray-400">
+                    {writingStyle === "관찰자형" && "담담하고 객관적으로 학생의 행동을 기록합니다."}
+                    {writingStyle === "분석적" && "사실에 기반하여 학생의 역량과 성취를 분석적으로 서술합니다."}
+                    {writingStyle === "따뜻한 서사형" && "학생의 성장과 변화가 드러나도록 이야기 형식으로 서술합니다."}
+                  </p>
                 </div>
 
-                {/* Toggles */}
-                <div className="space-y-4 pt-2">
-                  <label className="block text-sm font-semibold text-gray-700 mb-3">추가 옵션</label>
-                  
-                  <div className="flex items-center justify-between p-4 rounded-xl bg-gray-50 border border-gray-100">
-                    <div className="flex flex-col">
-                      <Label htmlFor="stats" className="font-semibold text-gray-800 text-base">구체적 수치/사례 포함</Label>
-                      <span className="text-xs text-gray-500 mt-1">설득력을 높이는 정량적 표현을 추가합니다</span>
-                    </div>
-                    <Switch id="stats" checked={includeStats} onCheckedChange={setIncludeStats} />
-                  </div>
+                <div className="space-y-3">
+                  <label className="block text-sm font-semibold text-gray-700">추가 옵션</label>
 
-                  <div className="flex items-center justify-between p-4 rounded-xl bg-gray-50 border border-gray-100">
-                    <div className="flex flex-col">
-                      <Label htmlFor="career" className="font-semibold text-gray-800 text-base">진로 연계 강조</Label>
-                      <span className="text-xs text-gray-500 mt-1">입력된 진로 희망과 자연스럽게 연결합니다</span>
+                  {[
+                    { id: "stats", checked: includeStats, onChange: setIncludeStats, label: "구체적 수치/사례 포함", desc: "활동 빈도, 성취도 등 정량적 표현을 추가합니다" },
+                    { id: "career", checked: includeCareer, onChange: setIncludeCareer, label: "진로 연계 강조", desc: "입력된 진로 희망과 연결하여 의미를 부각합니다" },
+                    { id: "firstperson", checked: firstPerson, onChange: setFirstPerson, label: "교사 1인칭 관찰 시점", desc: '"~하는 모습을 보임", "~라고 판단됨" 등의 형식' },
+                  ].map((opt) => (
+                    <div key={opt.id} className="flex items-center justify-between p-4 rounded-xl bg-gray-50 border border-gray-100">
+                      <div>
+                        <Label htmlFor={opt.id} className="font-semibold text-gray-800 text-sm cursor-pointer">{opt.label}</Label>
+                        <p className="text-xs text-gray-400 mt-0.5">{opt.desc}</p>
+                      </div>
+                      <Switch id={opt.id} checked={opt.checked} onCheckedChange={opt.onChange} data-testid={`toggle-${opt.id}`} />
                     </div>
-                    <Switch id="career" checked={includeCareer} onCheckedChange={setIncludeCareer} />
-                  </div>
-
-                  <div className="flex items-center justify-between p-4 rounded-xl bg-gray-50 border border-gray-100">
-                    <div className="flex flex-col">
-                      <Label htmlFor="firstperson" className="font-semibold text-gray-800 text-base">교사 1인칭 관찰 시점</Label>
-                      <span className="text-xs text-gray-500 mt-1">"~하는 모습을 보임", "~라고 판단됨" 등의 형식</span>
-                    </div>
-                    <Switch id="firstperson" checked={firstPerson} onCheckedChange={setFirstPerson} />
-                  </div>
+                  ))}
                 </div>
               </div>
             </motion.section>
@@ -459,19 +507,31 @@ export default function Home() {
               initial={{ opacity: 0, y: 20 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ delay: 0.4 }}
-              className="flex flex-col items-center pt-6"
+              className="flex flex-col items-center pt-4 pb-2"
             >
               <button
+                data-testid="button-generate"
                 onClick={handleGenerate}
-                className="group relative w-full sm:w-auto px-8 sm:px-12 py-5 bg-[#1B2F5E] text-white rounded-full text-lg font-bold shadow-lg hover:shadow-xl hover:-translate-y-1 transition-all duration-300 overflow-hidden"
+                disabled={isStreaming}
+                className="group relative w-full sm:w-auto px-10 sm:px-16 py-5 bg-[#1B2F5E] text-white rounded-full text-lg font-bold shadow-lg hover:shadow-xl hover:-translate-y-1 transition-all duration-300 overflow-hidden disabled:opacity-70 disabled:cursor-not-allowed disabled:translate-y-0 disabled:shadow-lg"
               >
-                <div className="absolute inset-0 bg-white/20 translate-y-full group-hover:translate-y-0 transition-transform duration-300 ease-out" />
-                <span className="relative flex items-center justify-center gap-2">
-                  <span className="text-xl">✦</span> AI 프롬프트 생성하기
+                <div className="absolute inset-0 bg-white/10 translate-y-full group-hover:translate-y-0 transition-transform duration-300 ease-out" />
+                <span className="relative flex items-center justify-center gap-3">
+                  {isStreaming ? (
+                    <>
+                      <Loader2 className="w-5 h-5 animate-spin" />
+                      AI가 작성 중입니다...
+                    </>
+                  ) : (
+                    <>
+                      <span className="text-yellow-300 text-xl">✦</span>
+                      생활기록부 AI 작성하기
+                    </>
+                  )}
                 </span>
               </button>
-              
-              <div className="mt-6 flex items-center justify-center gap-2 bg-[#2D5A4C]/10 text-[#2D5A4C] px-4 py-2 rounded-full text-sm font-semibold">
+
+              <div className="mt-5 flex items-center gap-2 bg-[#2D5A4C]/10 text-[#2D5A4C] px-5 py-2.5 rounded-full text-sm font-semibold">
                 <ShieldCheck className="w-4 h-4" />
                 <span>2026 기재요령 안전망 적용 중</span>
               </div>
@@ -481,77 +541,86 @@ export default function Home() {
 
         {/* Result Area */}
         <AnimatePresence>
-          {generatedPrompt && (
+          {(generatedText || isStreaming) && (
             <motion.section
               ref={resultRef}
-              initial={{ opacity: 0, height: 0, y: 50 }}
-              animate={{ opacity: 1, height: "auto", y: 0 }}
-              className="mt-12"
+              initial={{ opacity: 0, y: 40 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="mt-8"
             >
-              <div className="bg-white rounded-3xl overflow-hidden shadow-2xl border border-[#f0eee6]">
+              <div className="bg-white rounded-3xl overflow-hidden border border-[#f0eee6]" style={{ boxShadow: "0 4px 32px rgba(27,47,94,0.12)" }}>
+                {/* Result Header */}
                 <div className="bg-[#1B2F5E] px-6 py-4 flex items-center justify-between">
                   <h3 className="text-white font-bold text-lg flex items-center gap-2">
-                    <span className="text-xl text-yellow-300">✦</span> 완성된 프롬프트
+                    <span className="text-yellow-300 text-xl">✦</span>
+                    {isStreaming ? "AI 작성 중..." : "완성된 생활기록부"}
                   </h3>
-                  <button
-                    onClick={copyToClipboard}
-                    className="flex items-center gap-2 px-4 py-2 bg-white/10 hover:bg-white/20 text-white rounded-full text-sm font-medium transition-colors"
-                  >
-                    {isCopied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-                    {isCopied ? "복사완료" : "복사하기"}
-                  </button>
-                </div>
-                
-                <div className="p-6 sm:p-8 bg-[#fdfdfc]">
-                  <div className="bg-gray-50 border border-gray-200 rounded-2xl p-6 relative group">
-                    <pre className="whitespace-pre-wrap font-sans text-gray-800 leading-relaxed text-sm sm:text-base">
-                      {generatedPrompt}
-                    </pre>
-                  </div>
-                  
-                  <div className="mt-6 bg-[#2D5A4C]/5 border border-[#2D5A4C]/20 rounded-xl p-4 flex gap-3 items-start">
-                    <ShieldCheck className="w-5 h-5 text-[#2D5A4C] shrink-0 mt-0.5" />
-                    <div>
-                      <h4 className="text-sm font-bold text-[#2D5A4C] mb-1">2026 기재요령 안전망</h4>
-                      <p className="text-xs text-[#2D5A4C]/80 leading-relaxed">
-                        대회수상, 소논문, 자격증, 기관명 등 금지 항목이 생성 내용에 포함되지 않도록 강력한 제한 규칙이 프롬프트에 포함되어 있습니다.
-                      </p>
-                    </div>
+                  <div className="flex gap-2">
+                    {!isStreaming && generatedText && (
+                      <>
+                        <button
+                          data-testid="button-regenerate"
+                          onClick={handleRegenerate}
+                          className="flex items-center gap-1.5 px-3 py-2 bg-white/10 hover:bg-white/20 text-white rounded-full text-sm font-medium transition-colors"
+                        >
+                          <RefreshCw className="w-3.5 h-3.5" />
+                          재생성
+                        </button>
+                        <button
+                          data-testid="button-copy"
+                          onClick={copyToClipboard}
+                          className="flex items-center gap-1.5 px-4 py-2 bg-white/20 hover:bg-white/30 text-white rounded-full text-sm font-medium transition-colors"
+                        >
+                          {isCopied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                          {isCopied ? "복사완료" : "복사하기"}
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
 
-                <div className="px-6 py-5 bg-gray-50 border-t border-gray-100 flex flex-col sm:flex-row items-center justify-between gap-4">
-                  <span className="text-sm font-semibold text-gray-600">AI 서비스로 바로가기</span>
-                  <div className="flex gap-2">
-                    <a
-                      href="https://chat.openai.com/"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="flex items-center gap-2 px-4 py-2 bg-white border border-gray-200 rounded-full text-sm font-medium hover:bg-gray-50 hover:border-gray-300 transition-all text-gray-700"
-                    >
-                      <SiOpenai className="w-4 h-4" />
-                      ChatGPT
-                    </a>
-                    <a
-                      href="https://claude.ai/"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="flex items-center gap-2 px-4 py-2 bg-white border border-gray-200 rounded-full text-sm font-medium hover:bg-gray-50 hover:border-gray-300 transition-all text-gray-700"
-                    >
-                      <SiAnthropic className="w-4 h-4" />
-                      Claude
-                    </a>
-                    <a
-                      href="https://gemini.google.com/"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="flex items-center gap-2 px-4 py-2 bg-white border border-gray-200 rounded-full text-sm font-medium hover:bg-gray-50 hover:border-gray-300 transition-all text-gray-700"
-                    >
-                      <SiGoogle className="w-4 h-4" />
-                      Gemini
-                    </a>
+                {/* Result Content */}
+                <div className="p-6 sm:p-8">
+                  <div className="bg-[#FDFBF7] border border-gray-100 rounded-2xl p-6 min-h-[120px] relative">
+                    {isStreaming && !generatedText && (
+                      <div className="flex items-center gap-3 text-[#1B2F5E]/50">
+                        <Loader2 className="w-5 h-5 animate-spin" />
+                        <span className="text-sm">문장을 생성하고 있습니다...</span>
+                      </div>
+                    )}
+                    <p className="whitespace-pre-wrap text-gray-800 leading-[1.9] text-sm sm:text-base font-sans">
+                      {generatedText}
+                      {isStreaming && (
+                        <span className="inline-block w-0.5 h-4 bg-[#1B2F5E] ml-0.5 animate-pulse align-middle" />
+                      )}
+                    </p>
                   </div>
+
+                  {!isStreaming && generatedText && (
+                    <motion.div
+                      initial={{ opacity: 0 }}
+                      animate={{ opacity: 1 }}
+                      className="mt-4 flex items-start gap-3 bg-[#2D5A4C]/5 border border-[#2D5A4C]/15 rounded-xl p-4"
+                    >
+                      <ShieldCheck className="w-4 h-4 text-[#2D5A4C] shrink-0 mt-0.5" />
+                      <p className="text-xs text-[#2D5A4C]/80 leading-relaxed">
+                        <strong className="font-bold">2026 기재요령 안전망 적용 완료 —</strong> 대회수상, 소논문, 자격증, 외부 기관명 등 금지 항목이 포함되지 않도록 AI 지침이 설정되었습니다.
+                      </p>
+                    </motion.div>
+                  )}
                 </div>
+
+                {!isStreaming && generatedText && (
+                  <motion.div
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    className="px-6 py-4 bg-gray-50/80 border-t border-gray-100"
+                  >
+                    <p className="text-xs text-gray-400 text-center">
+                      결과가 마음에 들지 않으면 내용을 수정하거나 재생성 버튼을 눌러주세요.
+                    </p>
+                  </motion.div>
+                )}
               </div>
             </motion.section>
           )}
