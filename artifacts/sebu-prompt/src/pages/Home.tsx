@@ -615,9 +615,15 @@ export default function Home() {
                 </span>
               </button>
 
-              <div className="mt-4 flex items-center gap-2 bg-[#2D5A4C]/10 text-[#2D5A4C] px-5 py-2.5 rounded-full text-sm font-semibold">
-                <ShieldCheck className="w-4 h-4" />
-                <span>2026 기재요령 안전망 적용 중</span>
+              <div className="mt-4 flex flex-col sm:flex-row items-center gap-2.5">
+                <div className="flex items-center gap-2 bg-[#2D5A4C]/10 text-[#2D5A4C] px-5 py-2.5 rounded-full text-sm font-semibold">
+                  <ShieldCheck className="w-4 h-4" />
+                  <span>2026 기재요령 안전망</span>
+                </div>
+                <div className="flex items-center gap-2 bg-amber-50 text-amber-700 border border-amber-200 px-5 py-2.5 rounded-full text-sm font-semibold">
+                  <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+                  <span>입력한 사실만 작성 — 내용 창작 금지</span>
+                </div>
               </div>
             </motion.div>
           )}
